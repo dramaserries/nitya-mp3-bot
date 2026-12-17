@@ -14,7 +14,7 @@ FFMPEG_EXE = imageio_ffmpeg.get_ffmpeg_exe()
 os.environ["PATH"] += os.pathsep + os.path.dirname(FFMPEG_EXE)
 
 # Yahan @NityaMP3_bot ka BotFather token dalein
-TOKEN = "9050043551:AAEzirkwgSZl_9a2ebEU8T-WqqUu23NjC0I"
+TOKEN = "9050043551:AAGbbLC8VOxdmh1Qg3JxJ1WrN4BeGFKxdh0"
 
 MAX_SIZE_BYTES = 50 * 1024 * 1024
 INITIAL_BITRATE = "192"
