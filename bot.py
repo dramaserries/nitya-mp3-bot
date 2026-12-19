@@ -14,8 +14,8 @@ FFMPEG_EXE = imageio_ffmpeg.get_ffmpeg_exe()
 os.environ["PATH"] += os.pathsep + os.path.dirname(FFMPEG_EXE)
 
 TOKEN = (
-    os.environ.get("9050043551:AAGbbLC8VOxdmh1Qg3JxJ1WrN4BeGFKxdh0")
-    or os.environ.get("TELEGRAM_TOKEN")
+    os.environ.get("BOT_TOKEN")
+    or os.environ.get("9050043551:AAGbbLC8VOxdmh1Qg3JxJ1WrN4BeGFKxdh0")
     or ""
 ).strip()
 
