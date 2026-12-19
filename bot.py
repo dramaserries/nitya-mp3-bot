@@ -7,21 +7,22 @@ import threading
 import time
 from flask import Flask
 import imageio_ffmpeg
+import requests
 from telegram import Update
 from telegram.ext import Application, CommandHandler, MessageHandler, filters, ContextTypes
 
 FFMPEG_EXE = imageio_ffmpeg.get_ffmpeg_exe()
 os.environ["PATH"] += os.pathsep + os.path.dirname(FFMPEG_EXE)
 
-# Yahan Render Env Var (BOT_TOKEN) use hoga; nahi mila toh neeche wala token chalega
 TOKEN = (
     os.environ.get("BOT_TOKEN")
     or os.environ.get("TELEGRAM_TOKEN")
-    or "9050043551:AAGbbLC8VOxdmh1Qg3JxJ1WrN4BeGFKxdh0"
+    or "9050043551:AAFXYYKp7GOZin66XII1RybqQTEuutDi2CI"
 ).strip()
 
 YTDLP_PROXY = (os.environ.get("YTDLP_PROXY") or "").strip()
 COOKIES_PATH = (os.environ.get("COOKIES_FILE_PATH") or "").strip()
+AUDIO_API_URL = (os.environ.get("AUDIO_API_URL") or "").strip()
 START_IMAGE = "NityaMP3.jpg"
 
 app = Flask(__name__)
@@ -69,6 +70,37 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text(caption, parse_mode="HTML")
 
 
+def download_via_audio_api(url: str, output_path: str) -> bool:
+    if not AUDIO_API_URL:
+        return False
+
+    resp = requests.post(
+        AUDIO_API_URL,
+        json={"url": url, "format": "mp3", "bitrate": "192k"},
+        timeout=60,
+    )
+    if not resp.ok:
+        return False
+
+    content_type = (resp.headers.get("Content-Type") or "").lower()
+    if "audio" in content_type or "mpeg" in content_type:
+        with open(output_path, "wb") as f:
+            f.write(resp.content)
+        return os.path.exists(output_path) and os.path.getsize(output_path) > 0
+
+    data = resp.json() if "application/json" in content_type else {}
+    stream_url = data.get("url") or data.get("audio_url") or data.get("download_url")
+    if not stream_url:
+        return False
+
+    cmd = [
+        FFMPEG_EXE, "-y", "-i", stream_url, "-vn",
+        "-acodec", "libmp3lame", "-b:a", "192k", "-threads", "0", output_path,
+    ]
+    res = subprocess.run(cmd, capture_output=True, text=True, timeout=240)
+    return res.returncode == 0 and os.path.exists(output_path)
+
+
 def download_youtube_mp3_ytdlp(url: str, output_path: str) -> str:
     import yt_dlp
 
@@ -95,16 +127,21 @@ def download_youtube_mp3_ytdlp(url: str, output_path: str) -> str:
     if COOKIES_PATH and os.path.exists(COOKIES_PATH) and os.path.getsize(COOKIES_PATH) > 0:
         opts["cookiefile"] = COOKIES_PATH
 
-    with yt_dlp.YoutubeDL(opts) as ydl:
-        ydl.download([url])
+    try:
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            ydl.download([url])
 
-    if os.path.exists(output_path):
-        return output_path
+        if os.path.exists(output_path):
+            return output_path
 
-    matches = glob.glob(base_out + "*.mp3")
-    if matches:
-        os.replace(matches[0], output_path)
-        return output_path
+        matches = glob.glob(base_out + "*.mp3")
+        if matches:
+            os.replace(matches[0], output_path)
+            return output_path
+    except Exception as ytdlp_err:
+        if download_via_audio_api(url, output_path):
+            return output_path
+        raise ytdlp_err
 
     raise FileNotFoundError("MP3 file missing after yt-dlp conversion.")
 
@@ -176,7 +213,10 @@ async def link_received(update: Update, context: ContextTypes.DEFAULT_TYPE):
     except Exception as e:
         err = str(e)
         if "not a bot" in err.lower() or "player response" in err.lower():
-            user_err = "YouTube is blocking this server IP/session right now. Try again later or use a proxy."
+            user_err = (
+                "YouTube is blocking Render's IP right now. "
+                "Add YTDLP_PROXY, a fresh COOKIES_FILE_PATH secret file, or AUDIO_API_URL."
+            )
         else:
             user_err = err[-220:]
         await msg.edit_text(f"❌ <b>Process Failed:</b>\n<code>{user_err}</code>", parse_mode="HTML")
