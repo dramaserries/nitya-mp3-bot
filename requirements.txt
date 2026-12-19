@@ -1,6 +1,6 @@
-python-telegram-bot
+python-telegram-bot==21.6
 flask
 requests
 imageio-ffmpeg
 Pillow
-aytube
+yt-dlp
