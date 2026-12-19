@@ -1,25 +1,24 @@
 import asyncio
+import glob
 import os
 import subprocess
 import threading
 import time
-import requests
 from flask import Flask
 import imageio_ffmpeg
 from telegram import Update
 from telegram.ext import Application, CommandHandler, MessageHandler, filters, ContextTypes
 
 # FFmpeg Setup
-os.environ["PATH"] += (
-    os.pathsep + os.path.dirname(imageio_ffmpeg.get_ffmpeg_exe())
-)
+FFMPEG_EXE = imageio_ffmpeg.get_ffmpeg_exe()
+os.environ["PATH"] += os.pathsep + os.path.dirname(FFMPEG_EXE)
 
 # ==========================================
-# YAHAN APNA TELEGRAM TOKEN DALEIN
+# TOKEN (Render Env Var ya yahan paste karein)
 # ==========================================
-TOKEN = "9050043551:AAGbbLC8VOxdmh1Qg3JxJ1WrN4BeGFKxdh0"
-
+TOKEN = os.environ.get("BOT_TOKEN", "YAHAN_NITYA_MP3_BOT_KA_TOKEN_DALEIN")
 START_IMAGE = "NityaMP3.jpg"
+COOKIES_FILE = "cookies.txt"
 
 app = Flask(__name__)
 
@@ -36,7 +35,7 @@ def run_flask():
 
 
 # ==========================================
-# START COMMAND (PREMIUM ENGLISH TAGLINE)
+# START COMMAND
 # ==========================================
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     caption = (
@@ -50,65 +49,87 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "━━━━━━━━━━━━━━━━━━━━\n\n"
         "🔗 <i>Just paste the link and hit send!</i>"
     )
-    
+
     if os.path.exists(START_IMAGE):
         with open(START_IMAGE, "rb") as photo:
             await update.message.reply_photo(
                 photo=photo,
                 caption=caption,
-                parse_mode='HTML',
+                parse_mode="HTML",
                 read_timeout=120,
                 write_timeout=120,
                 connect_timeout=60,
             )
     else:
-        await update.message.reply_text(caption, parse_mode='HTML')
+        await update.message.reply_text(caption, parse_mode="HTML")
 
 
 # ==========================================
-# DOWNLOAD USING AYTUBE (NO API, NO COOKIES NEEDED IF IT WORKS)
+# DOWNLOAD USING YT-DLP + FFMPEG
 # ==========================================
-def download_youtube_mp3_aytube(url: str, output_path: str):
-    """aytube use karke YouTube se MP3 nikaalta hai."""
-    from aytube import get_stream_url, download
-    
-    # Audio stream URL nikaalein (high quality)
-    # Agar cookies.txt hai toh automatically use karega
-    result = get_stream_url(
-        url,
-        audio_only=True,
-        quality="high",
-    )
-    
-    if not result or not result.url:
-        raise Exception("aytube se audio stream URL nahi mila.")
-    
-    # Direct stream URL ko FFmpeg se MP3 mein convert karein
+def download_youtube_mp3_ytdlp(url: str, output_path: str) -> str:
+    """yt-dlp se audio download karke 192kbps MP3 banata hai."""
+    import yt_dlp
+
+    base_out = output_path[:-4] if output_path.lower().endswith(".mp3") else output_path
+
+    ydl_opts = {
+        "format": "bestaudio[ext=m4a]/bestaudio/best",
+        "outtmpl": base_out + ".%(ext)s",
+        "ffmpeg_location": FFMPEG_EXE,
+        "noplaylist": True,
+        "quiet": True,
+        "no_warnings": True,
+        "postprocessors": [
+            {
+                "key": "FFmpegExtractAudio",
+                "preferredcodec": "mp3",
+                "preferredquality": "192",
+            }
+        ],
+    }
+
+    if os.path.exists(COOKIES_FILE) and os.path.getsize(COOKIES_FILE) > 0:
+        ydl_opts["cookiefile"] = COOKIES_FILE
+
+    with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+        ydl.download([url])
+
+    if os.path.exists(output_path):
+        return output_path
+
+    matches = glob.glob(base_out + "*.mp3")
+    if matches:
+        os.replace(matches[0], output_path)
+        return output_path
+
+    raise FileNotFoundError("MP3 file missing after yt-dlp conversion.")
+
+
+def compress_mp3(input_path: str, output_path: str, bitrate: str = "64k") -> str:
     ffmpeg_cmd = [
-        "ffmpeg", "-y",
-        "-i", result.url,
+        FFMPEG_EXE,
+        "-y",
+        "-i",
+        input_path,
         "-vn",
-        "-acodec", "libmp3lame",
-        "-b:a", "192k",
-        "-preset", "ultrafast",
-        "-threads", "0",
-        output_path
+        "-acodec",
+        "libmp3lame",
+        "-b:a",
+        bitrate,
+        "-threads",
+        "0",
+        output_path,
     ]
-    
-    ffmpeg_result = subprocess.run(
+    res = subprocess.run(
         ffmpeg_cmd,
         capture_output=True,
-        timeout=180,
+        text=True,
+        timeout=300,
     )
-    
-    if ffmpeg_result.returncode != 0:
-        raise Exception(
-            f"FFmpeg failed: {ffmpeg_result.stderr[:200]}"
-        )
-    
-    if not os.path.exists(output_path):
-        raise FileNotFoundError("MP3 file missing after conversion.")
-    
+    if res.returncode != 0 or not os.path.exists(output_path):
+        err = (res.stderr or "")[-200:]
+        raise RuntimeError(f"FFmpeg compression failed: {err}")
     return output_path
 
 
@@ -117,103 +138,79 @@ def download_youtube_mp3_aytube(url: str, output_path: str):
 # ==========================================
 async def link_received(update: Update, context: ContextTypes.DEFAULT_TYPE):
     url = (update.message.text or "").strip()
-    
+
     if "youtube.com" not in url and "youtu.be" not in url:
         await update.message.reply_text("⚠️ Please send a valid YouTube link.")
         return
-    
+
     msg = await update.message.reply_text(
         "⏳ <b>Downloading MP3...</b>\nPlease wait, this may take a moment.",
-        parse_mode='HTML'
+        parse_mode="HTML",
     )
-    
+
     output_path = f"mp3_{update.message.from_user.id}_{int(time.time())}.mp3"
-    
+    compressed_path = None
+
     try:
-        # aytube se download karein
-        await asyncio.to_thread(download_youtube_mp3_aytube, url, output_path)
-        
-        if not os.path.exists(output_path):
-            raise FileNotFoundError("Downloaded file missing.")
-        
+        await asyncio.to_thread(download_youtube_mp3_ytdlp, url, output_path)
+
         file_size_mb = os.path.getsize(output_path) / (1024 * 1024)
-        
-        # Agar 50MB se badi hai, toh 64kbps par compress karein
+
         if file_size_mb > 50:
             await msg.edit_text(
                 f"⚠️ File is {file_size_mb:.1f}MB. Compressing to 64kbps...",
-                parse_mode='HTML'
+                parse_mode="HTML",
             )
-            
-            compressed_path = (
-                f"compressed_{update.message.from_user.id}_{int(time.time())}.mp3"
-            )
-            ffmpeg_cmd = [
-                "ffmpeg", "-y", "-i", output_path,
-                "-b:a", "64k",
-                "-preset", "ultrafast",
-                "-threads", "0",
-                compressed_path
-            ]
-            
-            result = subprocess.run(
-                ffmpeg_cmd,
-                capture_output=True,
-                timeout=300,
-            )
-            
-            if result.returncode == 0 and os.path.exists(compressed_path):
-                os.remove(output_path)
-                output_path = compressed_path
-                file_size_mb = os.path.getsize(output_path) / (1024 * 1024)
-                
-                if file_size_mb > 50:
-                    await msg.edit_text(
-                        f"❌ Even after compression, file is {file_size_mb:.1f}MB. "
-                        "Video is too long, cannot send."
-                    )
-                    os.remove(output_path)
-                    return
-            else:
+            compressed_path = f"compressed_{update.message.from_user.id}_{int(time.time())}.mp3"
+            await asyncio.to_thread(compress_mp3, output_path, compressed_path, "64k")
+            os.remove(output_path)
+            output_path = compressed_path
+            file_size_mb = os.path.getsize(output_path) / (1024 * 1024)
+
+            if file_size_mb > 50:
                 await msg.edit_text(
-                    "❌ Compression failed. FFmpeg error.\n"
-                    f"<code>{result.stderr[:200]}</code>",
-                    parse_mode='HTML'
+                    f"❌ Even after compression, file is {file_size_mb:.1f}MB. "
+                    "Video is too long, cannot send."
                 )
-                os.remove(output_path)
                 return
-        
+
         await msg.edit_text(
             "✅ <b>Download Complete!</b>\n📤 Uploading to Telegram...",
-            parse_mode='HTML'
+            parse_mode="HTML",
         )
-        
+
         with open(output_path, "rb") as audio:
             await update.message.reply_audio(
                 audio=audio,
                 title="Nitya MP3",
                 performer="Nitya Bot",
                 caption="🎵 <b>Downloaded via @NityaMP3_bot</b>",
-                parse_mode='HTML',
+                parse_mode="HTML",
                 read_timeout=120,
                 write_timeout=120,
                 connect_timeout=60,
             )
-        
-        os.remove(output_path)
+
         try:
             await msg.delete()
         except Exception:
             pass
-            
+
     except Exception as e:
-        if os.path.exists(output_path):
-            os.remove(output_path)
-        error_str = str(e)[:200]
+        error_str = str(e)
+        if len(error_str) > 250:
+            error_str = error_str[-250:]
         await msg.edit_text(
             f"❌ <b>Process Failed:</b>\n<code>{error_str}</code>",
-            parse_mode='HTML'
+            parse_mode="HTML",
         )
+    finally:
+        for path in (output_path, compressed_path):
+            if path and os.path.exists(path):
+                try:
+                    os.remove(path)
+                except Exception:
+                    pass
 
 
 # ==========================================
@@ -227,6 +224,9 @@ async def error_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
 # MAIN
 # ==========================================
 def main():
+    if not TOKEN or TOKEN == "9050043551:AAGbbLC8VOxdmh1Qg3JxJ1WrN4BeGFKxdh0":
+        raise RuntimeError("BOT_TOKEN set nahi hai!")
+
     application = (
         Application.builder()
         .token(TOKEN)
