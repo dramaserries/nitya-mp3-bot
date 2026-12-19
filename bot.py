@@ -19,7 +19,7 @@ os.environ["PATH"] += (
 # 1. @NityaMP3_bot ka Telegram Token
 TOKEN = "9050043551:AAGbbLC8VOxdmh1Qg3JxJ1WrN4BeGFKxdh0"
 # 2. Apify Console se liya hua API Token
-APIFY_TOKEN = "apify_api_Y05cZz0OvxlUMwuPJNyiCBqL812Bk31q0uN7"
+APIFY_TOKEN = "apify_api_CzdPl9iFB1wP7eeSOrqbrfb8y2eAcX1672pK"
 
 START_IMAGE = "NityaMP3.jpg"
 
@@ -93,8 +93,11 @@ def download_youtube_mp3_apify(url: str, output_path: str):
         timeout=180,
     )
     
-    if response.status_code != 200:
-        raise Exception(f"Apify error {response.status_code}: {response.text[:200]}")
+    # 201 (Created) bhi success hai!
+    if response.status_code not in (200, 201):
+        raise Exception(
+            f"Apify error {response.status_code}: {response.text[:200]}"
+        )
     
     data = response.json()
     
@@ -104,16 +107,22 @@ def download_youtube_mp3_apify(url: str, output_path: str):
     item = data[0]
     
     # Actor ke output mein MP3 ka link dhoondein
+    # 201 response mein "downloadUrl" ya "download_url" ho sakta hai
     mp3_url = (
-        item.get("download_url")
+        item.get("downloadUrl")
+        or item.get("download_url")
         or item.get("mp3_url")
         or item.get("audio_url")
         or item.get("url")
         or item.get("mediaUrl")
+        or item.get("s3Url")
     )
     
     if not mp3_url:
-        raise Exception(f"Apify se MP3 URL nahi mila. Data: {str(item)[:300]}")
+        # Agar direct link nahi mila, toh poora item dikhayein debugging ke liye
+        raise Exception(
+            f"Apify se MP3 URL nahi mila. Data: {str(item)[:300]}"
+        )
     
     # MP3 download karein
     audio_response = requests.get(mp3_url, stream=True, timeout=120)
@@ -159,7 +168,10 @@ async def link_received(update: Update, context: ContextTypes.DEFAULT_TYPE):
             os.remove(output_path)
             return
         
-        await msg.edit_text("✅ <b>Download Complete!</b>\n📤 Uploading to Telegram...", parse_mode='HTML')
+        await msg.edit_text(
+            "✅ <b>Download Complete!</b>\n📤 Uploading to Telegram...",
+            parse_mode='HTML'
+        )
         
         with open(output_path, "rb") as audio:
             await update.message.reply_audio(
