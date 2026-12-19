@@ -16,7 +16,7 @@ os.environ["PATH"] += os.pathsep + os.path.dirname(FFMPEG_EXE)
 # ==========================================
 # TOKEN (Render Env Var ya yahan paste karein)
 # ==========================================
-TOKEN = os.environ.get("BOT_TOKEN", "YAHAN_NITYA_MP3_BOT_KA_TOKEN_DALEIN")
+TOKEN = os.environ.get("BOT_TOKEN", "9050043551:AAGbbLC8VOxdmh1Qg3JxJ1WrN4BeGFKxdh0")
 START_IMAGE = "NityaMP3.jpg"
 COOKIES_FILE = "cookies.txt"
 
