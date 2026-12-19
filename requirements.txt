@@ -3,4 +3,4 @@ flask
 requests
 imageio-ffmpeg
 Pillow
-yt-dlp
+yt-dlp>=2026.12.12
