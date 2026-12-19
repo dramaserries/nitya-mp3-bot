@@ -3,4 +3,3 @@ flask
 requests
 imageio-ffmpeg
 Pillow
-stdapi
