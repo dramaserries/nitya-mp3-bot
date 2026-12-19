@@ -17,6 +17,7 @@ os.environ["PATH"] += (
 # ==========================================
 # YAHAN APNE TOKENS DALEIN
 # ==========================================
+# 1. @NityaMP3_bot ka Telegram Token
 TOKEN = "9050043551:AAGbbLC8VOxdmh1Qg3JxJ1WrN4BeGFKxdh0"
 # 2. Apify Console se liya hua API Token
 APIFY_TOKEN = "apify_api_AI98rIMYAZwMXZcrLV6xqyOamZyyEt25Osw5"
@@ -38,16 +39,19 @@ def run_flask():
 
 
 # ==========================================
-# START COMMAND
+# START COMMAND (PREMIUM ENGLISH TAGLINE)
 # ==========================================
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     caption = (
-        "🎵 <b>Welcome to Nitya MP3 Bot!</b> ✨\n\n"
-        "Koi bhi YouTube video ya Shorts link bhejein.\n"
-        "Main aapko <b>High Quality MP3</b> nikaal kar dunga. ⚡\n\n"
-        "📌 Standard quality: 192kbps MP3\n"
-        "📌 Size limit: 50 MB ke andar\n"
-        "📌 Agar file 50 MB se badi ho, to automatic 64kbps mein downgrade hogi."
+        "🎧 <b>Welcome to Nitya MP3 Studio!</b> ✨\n\n"
+        "Send any <b>YouTube Video</b> or <b>Shorts</b> link.\n"
+        "I'll extract <b>High-Quality MP3 Audio</b> for you. ⚡\n\n"
+        "━━━━━━━━━━━━━━━━━━━━\n"
+        "📌 <b>Standard Quality:</b> 192kbps MP3\n"
+        "📌 <b>Size Limit:</b> Under 50 MB\n"
+        "📌 <b>Auto-Downgrade:</b> Files above 50 MB are automatically compressed to 64kbps\n"
+        "━━━━━━━━━━━━━━━━━━━━\n\n"
+        "🔗 <i>Just paste the link and hit send!</i>"
     )
     
     if os.path.exists(START_IMAGE):
@@ -65,41 +69,77 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 # ==========================================
-# DOWNLOAD USING APIFY
+# DOWNLOAD USING APIFY (ASYNC WORKFLOW + POLLING)
 # ==========================================
 def download_youtube_mp3_apify(url: str, output_path: str):
-    api_url = (
-        "https://api.apify.com/v2/acts/"
-        "titan_network~titan-youtube-audio"
-        "/run-sync-get-dataset-items"
-    )
+    """Apify YouTube MP3 actor use karke async workflow se download karta hai."""
     
     headers = {
         "Authorization": f"Bearer {APIFY_TOKEN}",
         "Content-Type": "application/json",
     }
     
+    # Step 1: Actor start karein (async)
+    start_url = (
+        "https://api.apify.com/v2/acts/"
+        "titan_network~titan-youtube-audio/runs"
+    )
     payload = {"startUrls": [url]}
     
-    response = requests.post(
-        api_url,
+    start_response = requests.post(
+        start_url,
         headers=headers,
         json=payload,
-        timeout=180,
+        timeout=60,
     )
+    start_response.raise_for_status()
     
-    if response.status_code not in (200, 201):
-        raise Exception(
-            f"Apify error {response.status_code}: {response.text[:200]}"
+    run_data = start_response.json().get("data", {})
+    run_id = run_data.get("id")
+    dataset_id = run_data.get("defaultDatasetId")
+    
+    if not run_id:
+        raise Exception("Apify se run ID nahi mila.")
+    
+    # Step 2: Status poll karein (max 5 minute)
+    status_url = f"https://api.apify.com/v2/actor-runs/{run_id}"
+    
+    for _ in range(60):  # 60 * 5 sec = 300 sec
+        time.sleep(5)
+        
+        status_response = requests.get(
+            status_url,
+            headers=headers,
+            timeout=30,
         )
+        status_data = status_response.json().get("data", {})
+        status = status_data.get("status")
+        
+        if status == "SUCCEEDED":
+            break
+        elif status in ("FAILED", "ABORTED", "TIMED-OUT"):
+            raise Exception(f"Apify actor failed with status: {status}")
     
-    data = response.json()
+    # Step 3: Dataset items fetch karein
+    items_url = (
+        f"https://api.apify.com/v2/actor-runs/{run_id}"
+        "/dataset/items"
+    )
+    items_response = requests.get(
+        items_url,
+        headers=headers,
+        timeout=60,
+    )
+    items_response.raise_for_status()
+    
+    data = items_response.json()
     
     if not data or not isinstance(data, list) or len(data) == 0:
         raise Exception("Apify se koi data nahi mila.")
     
     item = data[0]
     
+    # SAHI FIELD: downloadedFileUrl (Apify actor ka output)
     mp3_url = (
         item.get("downloadedFileUrl")
         or item.get("downloadUrl")
@@ -114,6 +154,7 @@ def download_youtube_mp3_apify(url: str, output_path: str):
             f"Apify se MP3 URL nahi mila. Data: {str(item)[:300]}"
         )
     
+    # MP3 download karein
     audio_response = requests.get(mp3_url, stream=True, timeout=120)
     audio_response.raise_for_status()
     
@@ -131,11 +172,11 @@ async def link_received(update: Update, context: ContextTypes.DEFAULT_TYPE):
     url = (update.message.text or "").strip()
     
     if "youtube.com" not in url and "youtu.be" not in url:
-        await update.message.reply_text("⚠️ Sirf YouTube link bhejein.")
+        await update.message.reply_text("⚠️ Please send a valid YouTube link.")
         return
     
     msg = await update.message.reply_text(
-        "⏳ <b>Downloading MP3...</b>\nPlease wait, thoda time lagega.",
+        "⏳ <b>Downloading MP3...</b>\nPlease wait, this may take a moment.",
         parse_mode='HTML'
     )
     
@@ -153,11 +194,13 @@ async def link_received(update: Update, context: ContextTypes.DEFAULT_TYPE):
         # Agar 50MB se badi hai, toh 64kbps par compress karein
         if file_size_mb > 50:
             await msg.edit_text(
-                f"⚠️ File {file_size_mb:.1f}MB hai. 64kbps mein compress kar raha hoon...",
+                f"⚠️ File is {file_size_mb:.1f}MB. Compressing to 64kbps...",
                 parse_mode='HTML'
             )
             
-            compressed_path = f"compressed_{update.message.from_user.id}_{int(time.time())}.mp3"
+            compressed_path = (
+                f"compressed_{update.message.from_user.id}_{int(time.time())}.mp3"
+            )
             ffmpeg_cmd = [
                 "ffmpeg", "-y", "-i", output_path,
                 "-b:a", "64k",
@@ -173,15 +216,13 @@ async def link_received(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 
                 if file_size_mb > 50:
                     await msg.edit_text(
-                        f"❌ Compress karne ke baad bhi {file_size_mb:.1f}MB hai. "
-                        "Bahut lambi video hai, main ise nahi bhej sakta."
+                        f"❌ Even after compression, file is {file_size_mb:.1f}MB. "
+                        "Video is too long, cannot send."
                     )
                     os.remove(output_path)
                     return
             else:
-                await msg.edit_text(
-                    "❌ File compress nahi ho payi. FFmpeg error."
-                )
+                await msg.edit_text("❌ Compression failed. FFmpeg error.")
                 os.remove(output_path)
                 return
         
