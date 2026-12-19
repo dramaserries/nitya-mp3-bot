@@ -227,6 +227,9 @@ def main():
     if not TOKEN or TOKEN == "9050043551:AAGbbLC8VOxdmh1Qg3JxJ1WrN4BeGFKxdh0":
         raise RuntimeError("BOT_TOKEN set nahi hai!")
 
+    loop = asyncio.new_event_loop()
+    asyncio.set_event_loop(loop)
+
     application = (
         Application.builder()
         .token(TOKEN)
