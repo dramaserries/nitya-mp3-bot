@@ -79,10 +79,11 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
 # DOWNLOAD USING YT-DLP + FFMPEG
 # ==========================================
 def download_youtube_mp3_ytdlp(url: str, output_path: str) -> str:
-    """yt-dlp se audio download karke 192kbps MP3 banata hai."""
+    """yt-dlp se audio download karke 192kbps MP3 banata hai (multiple client fallbacks)."""
     import yt_dlp
 
     base_out = output_path[:-4] if output_path.lower().endswith(".mp3") else output_path
+    has_cookies = os.path.exists(COOKIES_FILE) and os.path.getsize(COOKIES_FILE) > 0
 
     base_opts = {
         "format": "bestaudio[ext=m4a]/bestaudio/best",
@@ -91,6 +92,8 @@ def download_youtube_mp3_ytdlp(url: str, output_path: str) -> str:
         "noplaylist": True,
         "quiet": True,
         "no_warnings": True,
+        "retries": 5,
+        "fragment_retries": 5,
         "postprocessors": [
             {
                 "key": "FFmpegExtractAudio",
@@ -100,16 +103,34 @@ def download_youtube_mp3_ytdlp(url: str, output_path: str) -> str:
         ],
     }
 
+    client_configs = [
+        None,
+        {"youtube": {"player_client": ["android", "web"]}},
+        {"youtube": {"player_client": ["ios", "web_safari"]}},
+        {"youtube": {"player_client": ["tv_embedded", "default"]}},
+    ]
+
     attempts = []
-    if os.path.exists(COOKIES_FILE) and os.path.getsize(COOKIES_FILE) > 0:
-        opts_with_cookies = dict(base_opts)
-        opts_with_cookies["cookiefile"] = COOKIES_FILE
-        attempts.append(opts_with_cookies)
-    attempts.append(dict(base_opts))
+    for ext_args in client_configs:
+        opts = dict(base_opts)
+        if ext_args:
+            opts["extractor_args"] = ext_args
+        attempts.append(opts)
+
+        if has_cookies:
+            opts_cookie = dict(opts)
+            opts_cookie["cookiefile"] = COOKIES_FILE
+            attempts.append(opts_cookie)
 
     last_err = None
     for opts in attempts:
         try:
+            for old in glob.glob(base_out + ".*"):
+                if old != output_path:
+                    try:
+                        os.remove(old)
+                    except Exception:
+                        pass
             with yt_dlp.YoutubeDL(opts) as ydl:
                 ydl.download([url])
             last_err = None
