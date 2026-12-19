@@ -1,5 +1,6 @@
 import asyncio
 import os
+import subprocess
 import threading
 import time
 import requests
@@ -16,7 +17,6 @@ os.environ["PATH"] += (
 # ==========================================
 # YAHAN APNE TOKENS DALEIN
 # ==========================================
-# 1. @NityaMP3_bot ka Telegram Token
 TOKEN = "9050043551:AAGbbLC8VOxdmh1Qg3JxJ1WrN4BeGFKxdh0"
 # 2. Apify Console se liya hua API Token
 APIFY_TOKEN = "apify_api_AI98rIMYAZwMXZcrLV6xqyOamZyyEt25Osw5"
@@ -65,11 +65,9 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 # ==========================================
-# DOWNLOAD USING APIFY YOUTUBE AUDIO ACTOR
+# DOWNLOAD USING APIFY
 # ==========================================
 def download_youtube_mp3_apify(url: str, output_path: str):
-    """Apify YouTube MP3 actor use karke download karta hai."""
-    
     api_url = (
         "https://api.apify.com/v2/acts/"
         "titan_network~titan-youtube-audio"
@@ -81,10 +79,7 @@ def download_youtube_mp3_apify(url: str, output_path: str):
         "Content-Type": "application/json",
     }
     
-    # SAHI INPUT FORMAT: startUrls ek list of strings hai
-    payload = {
-        "startUrls": [url],
-    }
+    payload = {"startUrls": [url]}
     
     response = requests.post(
         api_url,
@@ -93,7 +88,6 @@ def download_youtube_mp3_apify(url: str, output_path: str):
         timeout=180,
     )
     
-    # 201 (Created) bhi success hai!
     if response.status_code not in (200, 201):
         raise Exception(
             f"Apify error {response.status_code}: {response.text[:200]}"
@@ -106,7 +100,6 @@ def download_youtube_mp3_apify(url: str, output_path: str):
     
     item = data[0]
     
-    # SAHI FIELD: downloadedFileUrl (Apify actor ka output)
     mp3_url = (
         item.get("downloadedFileUrl")
         or item.get("downloadUrl")
@@ -114,8 +107,6 @@ def download_youtube_mp3_apify(url: str, output_path: str):
         or item.get("mp3_url")
         or item.get("audio_url")
         or item.get("url")
-        or item.get("mediaUrl")
-        or item.get("s3Url")
     )
     
     if not mp3_url:
@@ -123,7 +114,6 @@ def download_youtube_mp3_apify(url: str, output_path: str):
             f"Apify se MP3 URL nahi mila. Data: {str(item)[:300]}"
         )
     
-    # MP3 download karein
     audio_response = requests.get(mp3_url, stream=True, timeout=120)
     audio_response.raise_for_status()
     
@@ -135,7 +125,7 @@ def download_youtube_mp3_apify(url: str, output_path: str):
 
 
 # ==========================================
-# LINK RECEIVED
+# LINK RECEIVED (WITH AUTO-COMPRESS)
 # ==========================================
 async def link_received(update: Update, context: ContextTypes.DEFAULT_TYPE):
     url = (update.message.text or "").strip()
@@ -160,12 +150,40 @@ async def link_received(update: Update, context: ContextTypes.DEFAULT_TYPE):
         
         file_size_mb = os.path.getsize(output_path) / (1024 * 1024)
         
+        # Agar 50MB se badi hai, toh 64kbps par compress karein
         if file_size_mb > 50:
             await msg.edit_text(
-                f"❌ File too large! Size is {file_size_mb:.1f}MB. Telegram limit is 50MB."
+                f"⚠️ File {file_size_mb:.1f}MB hai. 64kbps mein compress kar raha hoon...",
+                parse_mode='HTML'
             )
-            os.remove(output_path)
-            return
+            
+            compressed_path = f"compressed_{update.message.from_user.id}_{int(time.time())}.mp3"
+            ffmpeg_cmd = [
+                "ffmpeg", "-y", "-i", output_path,
+                "-b:a", "64k",
+                compressed_path
+            ]
+            
+            result = subprocess.run(ffmpeg_cmd, capture_output=True, timeout=180)
+            
+            if result.returncode == 0 and os.path.exists(compressed_path):
+                os.remove(output_path)
+                output_path = compressed_path
+                file_size_mb = os.path.getsize(output_path) / (1024 * 1024)
+                
+                if file_size_mb > 50:
+                    await msg.edit_text(
+                        f"❌ Compress karne ke baad bhi {file_size_mb:.1f}MB hai. "
+                        "Bahut lambi video hai, main ise nahi bhej sakta."
+                    )
+                    os.remove(output_path)
+                    return
+            else:
+                await msg.edit_text(
+                    "❌ File compress nahi ho payi. FFmpeg error."
+                )
+                os.remove(output_path)
+                return
         
         await msg.edit_text(
             "✅ <b>Download Complete!</b>\n📤 Uploading to Telegram...",
