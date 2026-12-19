@@ -19,7 +19,7 @@ os.environ["PATH"] += (
 # 1. @NityaMP3_bot ka Telegram Token
 TOKEN = "9050043551:AAGbbLC8VOxdmh1Qg3JxJ1WrN4BeGFKxdh0"
 # 2. Apify Console se liya hua API Token
-APIFY_TOKEN = "apify_api_CzdPl9iFB1wP7eeSOrqbrfb8y2eAcX1672pK"
+APIFY_TOKEN = "apify_api_AI98rIMYAZwMXZcrLV6xqyOamZyyEt25Osw5"
 
 START_IMAGE = "NityaMP3.jpg"
 
@@ -106,10 +106,10 @@ def download_youtube_mp3_apify(url: str, output_path: str):
     
     item = data[0]
     
-    # Actor ke output mein MP3 ka link dhoondein
-    # 201 response mein "downloadUrl" ya "download_url" ho sakta hai
+    # SAHI FIELD: downloadedFileUrl (Apify actor ka output)
     mp3_url = (
-        item.get("downloadUrl")
+        item.get("downloadedFileUrl")
+        or item.get("downloadUrl")
         or item.get("download_url")
         or item.get("mp3_url")
         or item.get("audio_url")
@@ -119,7 +119,6 @@ def download_youtube_mp3_apify(url: str, output_path: str):
     )
     
     if not mp3_url:
-        # Agar direct link nahi mila, toh poora item dikhayein debugging ke liye
         raise Exception(
             f"Apify se MP3 URL nahi mila. Data: {str(item)[:300]}"
         )
