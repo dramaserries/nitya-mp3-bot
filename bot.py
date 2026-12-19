@@ -13,10 +13,11 @@ from telegram.ext import Application, CommandHandler, MessageHandler, filters, C
 FFMPEG_EXE = imageio_ffmpeg.get_ffmpeg_exe()
 os.environ["PATH"] += os.pathsep + os.path.dirname(FFMPEG_EXE)
 
+# Yahan Render Env Var (BOT_TOKEN) use hoga; nahi mila toh neeche wala token chalega
 TOKEN = (
-    os.environ.get("9050043551:AAGbbLC8VOxdmh1Qg3JxJ1WrN4BeGFKxdh0")
-    or os.environ.get("9050043551:AAGbbLC8VOxdmh1Qg3JxJ1WrN4BeGFKxdh0")
-    or ""
+    os.environ.get("BOT_TOKEN")
+    or os.environ.get("TELEGRAM_TOKEN")
+    or "9050043551:AAGbbLC8VOxdmh1Qg3JxJ1WrN4BeGFKxdh0"
 ).strip()
 
 YTDLP_PROXY = (os.environ.get("YTDLP_PROXY") or "").strip()
