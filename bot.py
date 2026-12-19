@@ -23,6 +23,7 @@ TOKEN = (
 YTDLP_PROXY = (os.environ.get("YTDLP_PROXY") or "").strip()
 COOKIES_PATH = (os.environ.get("COOKIES_FILE_PATH") or "").strip()
 AUDIO_API_URL = (os.environ.get("AUDIO_API_URL") or "").strip()
+POT_PROVIDER_URL = (os.environ.get("POT_PROVIDER_URL") or "").strip()
 START_IMAGE = "NityaMP3.jpg"
 
 app = Flask(__name__)
@@ -105,7 +106,8 @@ def download_youtube_mp3_ytdlp(url: str, output_path: str) -> str:
     import yt_dlp
 
     base_out = output_path[:-4] if output_path.lower().endswith(".mp3") else output_path
-    opts = {
+
+    base_opts = {
         "format": "bestaudio[ext=m4a]/bestaudio/best",
         "outtmpl": base_out + ".%(ext)s",
         "ffmpeg_location": FFMPEG_EXE,
@@ -114,6 +116,8 @@ def download_youtube_mp3_ytdlp(url: str, output_path: str) -> str:
         "no_warnings": True,
         "retries": 3,
         "fragment_retries": 3,
+        "sleep_interval_requests": 1,
+        "source_address": "0.0.0.0",  # IPv4-first preference
         "postprocessors": [
             {
                 "key": "FFmpegExtractAudio",
@@ -122,26 +126,53 @@ def download_youtube_mp3_ytdlp(url: str, output_path: str) -> str:
             }
         ],
     }
+
     if YTDLP_PROXY:
-        opts["proxy"] = YTDLP_PROXY
+        base_opts["proxy"] = YTDLP_PROXY
     if COOKIES_PATH and os.path.exists(COOKIES_PATH) and os.path.getsize(COOKIES_PATH) > 0:
-        opts["cookiefile"] = COOKIES_PATH
+        base_opts["cookiefile"] = COOKIES_PATH
 
-    try:
-        with yt_dlp.YoutubeDL(opts) as ydl:
-            ydl.download([url])
+    client_profiles = [
+        {"youtube": {"player_client": ["web_safari", "mweb", "default"]}},
+        {"youtube": {"player_client": ["tv_simply", "android_vr"]}},
+        {"youtube": {"player_client": ["default"]}},
+    ]
 
-        if os.path.exists(output_path):
-            return output_path
+    last_err = None
+    for ext_args in client_profiles:
+        opts = dict(base_opts)
+        opts["extractor_args"] = dict(ext_args)
+        if POT_PROVIDER_URL:
+            opts["extractor_args"]["youtubepot-bgutilhttp"] = {
+                "base_url": [POT_PROVIDER_URL]
+            }
 
-        matches = glob.glob(base_out + "*.mp3")
-        if matches:
-            os.replace(matches[0], output_path)
-            return output_path
-    except Exception as ytdlp_err:
-        if download_via_audio_api(url, output_path):
-            return output_path
-        raise ytdlp_err
+        try:
+            for old in glob.glob(base_out + ".*"):
+                if old != output_path:
+                    try:
+                        os.remove(old)
+                    except Exception:
+                        pass
+
+            with yt_dlp.YoutubeDL(opts) as ydl:
+                ydl.download([url])
+
+            if os.path.exists(output_path):
+                return output_path
+
+            matches = glob.glob(base_out + "*.mp3")
+            if matches:
+                os.replace(matches[0], output_path)
+                return output_path
+        except Exception as e:
+            last_err = e
+
+    if download_via_audio_api(url, output_path):
+        return output_path
+
+    if last_err is not None:
+        raise last_err
 
     raise FileNotFoundError("MP3 file missing after yt-dlp conversion.")
 
@@ -215,7 +246,7 @@ async def link_received(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if "not a bot" in err.lower() or "player response" in err.lower():
             user_err = (
                 "YouTube is blocking Render's IP right now. "
-                "Add YTDLP_PROXY, a fresh COOKIES_FILE_PATH secret file, or AUDIO_API_URL."
+                "Try YTDLP_PROXY, POT_PROVIDER_URL (bgutil), COOKIES_FILE_PATH, or AUDIO_API_URL."
             )
         else:
             user_err = err[-220:]
