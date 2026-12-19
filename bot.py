@@ -15,12 +15,9 @@ os.environ["PATH"] += (
 )
 
 # ==========================================
-# YAHAN APNE TOKENS DALEIN
+# YAHAN APNA TELEGRAM TOKEN DALEIN
 # ==========================================
-# 1. @NityaMP3_bot ka Telegram Token
 TOKEN = "9050043551:AAGbbLC8VOxdmh1Qg3JxJ1WrN4BeGFKxdh0"
-# 2. Apify Console se liya hua API Token
-APIFY_TOKEN = "apify_api_AI98rIMYAZwMXZcrLV6xqyOamZyyEt25Osw5"
 
 START_IMAGE = "NityaMP3.jpg"
 
@@ -69,98 +66,48 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 # ==========================================
-# DOWNLOAD USING APIFY (ASYNC WORKFLOW + POLLING)
+# DOWNLOAD USING AYTUBE (NO API, NO COOKIES NEEDED IF IT WORKS)
 # ==========================================
-def download_youtube_mp3_apify(url: str, output_path: str):
-    """Apify YouTube MP3 actor use karke async workflow se download karta hai."""
+def download_youtube_mp3_aytube(url: str, output_path: str):
+    """aytube use karke YouTube se MP3 nikaalta hai."""
+    from aytube import get_stream_url, download
     
-    headers = {
-        "Authorization": f"Bearer {APIFY_TOKEN}",
-        "Content-Type": "application/json",
-    }
-    
-    # Step 1: Actor start karein (async)
-    start_url = (
-        "https://api.apify.com/v2/acts/"
-        "titan_network~titan-youtube-audio/runs"
-    )
-    payload = {"startUrls": [url]}
-    
-    start_response = requests.post(
-        start_url,
-        headers=headers,
-        json=payload,
-        timeout=60,
-    )
-    start_response.raise_for_status()
-    
-    run_data = start_response.json().get("data", {})
-    run_id = run_data.get("id")
-    dataset_id = run_data.get("defaultDatasetId")
-    
-    if not run_id:
-        raise Exception("Apify se run ID nahi mila.")
-    
-    # Step 2: Status poll karein (max 5 minute)
-    status_url = f"https://api.apify.com/v2/actor-runs/{run_id}"
-    
-    for _ in range(60):  # 60 * 5 sec = 300 sec
-        time.sleep(5)
-        
-        status_response = requests.get(
-            status_url,
-            headers=headers,
-            timeout=30,
-        )
-        status_data = status_response.json().get("data", {})
-        status = status_data.get("status")
-        
-        if status == "SUCCEEDED":
-            break
-        elif status in ("FAILED", "ABORTED", "TIMED-OUT"):
-            raise Exception(f"Apify actor failed with status: {status}")
-    
-    # Step 3: Dataset items fetch karein
-    items_url = (
-        f"https://api.apify.com/v2/actor-runs/{run_id}"
-        "/dataset/items"
-    )
-    items_response = requests.get(
-        items_url,
-        headers=headers,
-        timeout=60,
-    )
-    items_response.raise_for_status()
-    
-    data = items_response.json()
-    
-    if not data or not isinstance(data, list) or len(data) == 0:
-        raise Exception("Apify se koi data nahi mila.")
-    
-    item = data[0]
-    
-    # SAHI FIELD: downloadedFileUrl (Apify actor ka output)
-    mp3_url = (
-        item.get("downloadedFileUrl")
-        or item.get("downloadUrl")
-        or item.get("download_url")
-        or item.get("mp3_url")
-        or item.get("audio_url")
-        or item.get("url")
+    # Audio stream URL nikaalein (high quality)
+    # Agar cookies.txt hai toh automatically use karega
+    result = get_stream_url(
+        url,
+        audio_only=True,
+        quality="high",
     )
     
-    if not mp3_url:
+    if not result or not result.url:
+        raise Exception("aytube se audio stream URL nahi mila.")
+    
+    # Direct stream URL ko FFmpeg se MP3 mein convert karein
+    ffmpeg_cmd = [
+        "ffmpeg", "-y",
+        "-i", result.url,
+        "-vn",
+        "-acodec", "libmp3lame",
+        "-b:a", "192k",
+        "-preset", "ultrafast",
+        "-threads", "0",
+        output_path
+    ]
+    
+    ffmpeg_result = subprocess.run(
+        ffmpeg_cmd,
+        capture_output=True,
+        timeout=180,
+    )
+    
+    if ffmpeg_result.returncode != 0:
         raise Exception(
-            f"Apify se MP3 URL nahi mila. Data: {str(item)[:300]}"
+            f"FFmpeg failed: {ffmpeg_result.stderr[:200]}"
         )
     
-    # MP3 download karein
-    audio_response = requests.get(mp3_url, stream=True, timeout=120)
-    audio_response.raise_for_status()
-    
-    with open(output_path, "wb") as f:
-        for chunk in audio_response.iter_content(chunk_size=8192):
-            f.write(chunk)
+    if not os.path.exists(output_path):
+        raise FileNotFoundError("MP3 file missing after conversion.")
     
     return output_path
 
@@ -183,8 +130,8 @@ async def link_received(update: Update, context: ContextTypes.DEFAULT_TYPE):
     output_path = f"mp3_{update.message.from_user.id}_{int(time.time())}.mp3"
     
     try:
-        # Apify se download karein
-        await asyncio.to_thread(download_youtube_mp3_apify, url, output_path)
+        # aytube se download karein
+        await asyncio.to_thread(download_youtube_mp3_aytube, url, output_path)
         
         if not os.path.exists(output_path):
             raise FileNotFoundError("Downloaded file missing.")
@@ -204,10 +151,16 @@ async def link_received(update: Update, context: ContextTypes.DEFAULT_TYPE):
             ffmpeg_cmd = [
                 "ffmpeg", "-y", "-i", output_path,
                 "-b:a", "64k",
+                "-preset", "ultrafast",
+                "-threads", "0",
                 compressed_path
             ]
             
-            result = subprocess.run(ffmpeg_cmd, capture_output=True, timeout=180)
+            result = subprocess.run(
+                ffmpeg_cmd,
+                capture_output=True,
+                timeout=300,
+            )
             
             if result.returncode == 0 and os.path.exists(compressed_path):
                 os.remove(output_path)
@@ -222,7 +175,11 @@ async def link_received(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     os.remove(output_path)
                     return
             else:
-                await msg.edit_text("❌ Compression failed. FFmpeg error.")
+                await msg.edit_text(
+                    "❌ Compression failed. FFmpeg error.\n"
+                    f"<code>{result.stderr[:200]}</code>",
+                    parse_mode='HTML'
+                )
                 os.remove(output_path)
                 return
         
