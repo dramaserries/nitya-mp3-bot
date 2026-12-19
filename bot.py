@@ -19,7 +19,7 @@ os.environ["PATH"] += (
 # 1. @NityaMP3_bot ka Telegram Token
 TOKEN = "9050043551:AAGbbLC8VOxdmh1Qg3JxJ1WrN4BeGFKxdh0"
 # 2. Apify Console se liya hua API Token
-APIFY_TOKEN = "apify_api_WQMkO43leHQAth7CIsbYyk52CTKaUU2yCRbk"
+APIFY_TOKEN = "apify_api_Y05cZz0OvxlUMwuPJNyiCBqL812Bk31q0uN7"
 
 START_IMAGE = "NityaMP3.jpg"
 
