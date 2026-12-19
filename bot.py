@@ -5,7 +5,7 @@ import time
 import requests
 from flask import Flask
 import imageio_ffmpeg
-from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
+from telegram import Update
 from telegram.ext import Application, CommandHandler, MessageHandler, filters, ContextTypes
 
 # FFmpeg Setup
@@ -70,7 +70,6 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
 def download_youtube_mp3_apify(url: str, output_path: str):
     """Apify YouTube MP3 actor use karke download karta hai."""
     
-    # Apify YouTube MP3 Actor ID
     api_url = (
         "https://api.apify.com/v2/acts/"
         "titan_network~titan-youtube-audio"
@@ -82,9 +81,9 @@ def download_youtube_mp3_apify(url: str, output_path: str):
         "Content-Type": "application/json",
     }
     
-    # Is actor ka input format
+    # SAHI INPUT FORMAT: startUrls ek list of strings hai
     payload = {
-        "startUrls": [{"url": url}],
+        "startUrls": [url],
     }
     
     response = requests.post(
@@ -93,7 +92,9 @@ def download_youtube_mp3_apify(url: str, output_path: str):
         json=payload,
         timeout=180,
     )
-    response.raise_for_status()
+    
+    if response.status_code != 200:
+        raise Exception(f"Apify error {response.status_code}: {response.text[:200]}")
     
     data = response.json()
     
@@ -108,10 +109,11 @@ def download_youtube_mp3_apify(url: str, output_path: str):
         or item.get("mp3_url")
         or item.get("audio_url")
         or item.get("url")
+        or item.get("mediaUrl")
     )
     
     if not mp3_url:
-        raise Exception(f"Apify se MP3 URL nahi mila. Data: {str(item)[:200]}")
+        raise Exception(f"Apify se MP3 URL nahi mila. Data: {str(item)[:300]}")
     
     # MP3 download karein
     audio_response = requests.get(mp3_url, stream=True, timeout=120)
@@ -134,7 +136,10 @@ async def link_received(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text("⚠️ Sirf YouTube link bhejein.")
         return
     
-    msg = await update.message.reply_text("⏳ <b>Downloading MP3...</b>\nPlease wait, thoda time lagega.", parse_mode='HTML')
+    msg = await update.message.reply_text(
+        "⏳ <b>Downloading MP3...</b>\nPlease wait, thoda time lagega.",
+        parse_mode='HTML'
+    )
     
     output_path = f"mp3_{update.message.from_user.id}_{int(time.time())}.mp3"
     
@@ -177,8 +182,11 @@ async def link_received(update: Update, context: ContextTypes.DEFAULT_TYPE):
     except Exception as e:
         if os.path.exists(output_path):
             os.remove(output_path)
-        error_str = str(e)[:180]
-        await msg.edit_text(f"❌ <b>Process Failed:</b>\n<code>{error_str}</code>", parse_mode='HTML')
+        error_str = str(e)[:200]
+        await msg.edit_text(
+            f"❌ <b>Process Failed:</b>\n<code>{error_str}</code>",
+            parse_mode='HTML'
+        )
 
 
 # ==========================================
