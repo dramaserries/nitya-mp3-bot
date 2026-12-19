@@ -1,4 +1,6 @@
 python-telegram-bot
-yt-dlp
-imageio-ffmpeg
 flask
+requests
+imageio-ffmpeg
+Pillow
+stdapi
