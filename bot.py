@@ -2,6 +2,7 @@ import asyncio
 import glob
 import os
 import subprocess
+import sys
 import threading
 import time
 from flask import Flask
@@ -14,13 +15,19 @@ FFMPEG_EXE = imageio_ffmpeg.get_ffmpeg_exe()
 os.environ["PATH"] += os.pathsep + os.path.dirname(FFMPEG_EXE)
 
 # ==========================================
-# TOKEN (Render Env Var ya yahan paste karein)
+# TOKEN (Render Env Var ya fallback)
 # ==========================================
-TOKEN = os.environ.get("BOT_TOKEN", "9050043551:AAGbbLC8VOxdmh1Qg3JxJ1WrN4BeGFKxdh0")
+TOKEN = (
+    os.environ.get("BOT_TOKEN")
+    or os.environ.get("TELEGRAM_TOKEN")
+    or "9050043551:AAGbbLC8VOxdmh1Qg3JxJ1WrN4BeGFKxdh0"
+).strip()
+
 START_IMAGE = "NityaMP3.jpg"
 COOKIES_FILE = "cookies.txt"
 
 app = Flask(__name__)
+_flask_started = threading.Event()
 
 
 @app.route("/")
@@ -29,8 +36,12 @@ def home():
 
 
 def run_flask():
+    _flask_started.set()
     app.run(
-        host="0.0.0.0", port=int(os.environ.get("PORT", 8080)), use_reloader=False
+        host="0.0.0.0",
+        port=int(os.environ.get("PORT", 8080)),
+        use_reloader=False,
+        threaded=True,
     )
 
 
@@ -73,7 +84,7 @@ def download_youtube_mp3_ytdlp(url: str, output_path: str) -> str:
 
     base_out = output_path[:-4] if output_path.lower().endswith(".mp3") else output_path
 
-    ydl_opts = {
+    base_opts = {
         "format": "bestaudio[ext=m4a]/bestaudio/best",
         "outtmpl": base_out + ".%(ext)s",
         "ffmpeg_location": FFMPEG_EXE,
@@ -89,11 +100,25 @@ def download_youtube_mp3_ytdlp(url: str, output_path: str) -> str:
         ],
     }
 
+    attempts = []
     if os.path.exists(COOKIES_FILE) and os.path.getsize(COOKIES_FILE) > 0:
-        ydl_opts["cookiefile"] = COOKIES_FILE
+        opts_with_cookies = dict(base_opts)
+        opts_with_cookies["cookiefile"] = COOKIES_FILE
+        attempts.append(opts_with_cookies)
+    attempts.append(dict(base_opts))
 
-    with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-        ydl.download([url])
+    last_err = None
+    for opts in attempts:
+        try:
+            with yt_dlp.YoutubeDL(opts) as ydl:
+                ydl.download([url])
+            last_err = None
+            break
+        except Exception as e:
+            last_err = e
+
+    if last_err is not None:
+        raise last_err
 
     if os.path.exists(output_path):
         return output_path
@@ -217,15 +242,16 @@ async def link_received(update: Update, context: ContextTypes.DEFAULT_TYPE):
 # ERROR HANDLER
 # ==========================================
 async def error_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    print(f"[Error] {context.error}")
+    print(f"[Error] {context.error}", flush=True)
 
 
 # ==========================================
 # MAIN
 # ==========================================
 def main():
-    if not TOKEN or TOKEN == "9050043551:AAGbbLC8VOxdmh1Qg3JxJ1WrN4BeGFKxdh0":
-        raise RuntimeError("BOT_TOKEN set nahi hai!")
+    if not TOKEN or ":" not in TOKEN:
+        print("ERROR: Valid Telegram bot token set nahi hai!", flush=True)
+        sys.exit(1)
 
     loop = asyncio.new_event_loop()
     asyncio.set_event_loop(loop)
@@ -247,5 +273,7 @@ def main():
 
 
 if __name__ == "__main__":
-    threading.Thread(target=run_flask, daemon=True).start()
+    flask_thread = threading.Thread(target=run_flask, daemon=True)
+    flask_thread.start()
+    _flask_started.wait(timeout=5)
     main()
