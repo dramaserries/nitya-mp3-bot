@@ -15,7 +15,7 @@ FFMPEG_EXE = imageio_ffmpeg.get_ffmpeg_exe()
 os.environ["PATH"] += os.pathsep + os.path.dirname(FFMPEG_EXE)
 
 # ==========================================
-# TOKEN (Render Env Var ya fallback)
+# TOKEN & OPTIONAL ENV CONFIG
 # ==========================================
 TOKEN = (
     os.environ.get("BOT_TOKEN")
@@ -23,11 +23,28 @@ TOKEN = (
     or "9050043551:AAGbbLC8VOxdmh1Qg3JxJ1WrN4BeGFKxdh0"
 ).strip()
 
+YTDLP_PROXY = (os.environ.get("YTDLP_PROXY") or "").strip()
+COOKIES_B64 = (os.environ.get("COOKIES_B64") or "").strip()
+
 START_IMAGE = "NityaMP3.jpg"
 COOKIES_FILE = "cookies.txt"
 
 app = Flask(__name__)
 _flask_started = threading.Event()
+
+
+def prepare_cookies_file() -> str | None:
+    if COOKIES_B64:
+        import base64
+        try:
+            raw = base64.b64decode(COOKIES_B64)
+            with open(COOKIES_FILE, "wb") as f:
+                f.write(raw)
+        except Exception:
+            pass
+    if os.path.exists(COOKIES_FILE) and os.path.getsize(COOKIES_FILE) > 0:
+        return COOKIES_FILE
+    return None
 
 
 @app.route("/")
@@ -79,11 +96,11 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
 # DOWNLOAD USING YT-DLP + FFMPEG
 # ==========================================
 def download_youtube_mp3_ytdlp(url: str, output_path: str) -> str:
-    """yt-dlp se audio download karke 192kbps MP3 banata hai (multiple client fallbacks)."""
+    """yt-dlp se audio download karke 192kbps MP3 banata hai."""
     import yt_dlp
 
     base_out = output_path[:-4] if output_path.lower().endswith(".mp3") else output_path
-    has_cookies = os.path.exists(COOKIES_FILE) and os.path.getsize(COOKIES_FILE) > 0
+    cookies_path = prepare_cookies_file()
 
     base_opts = {
         "format": "bestaudio[ext=m4a]/bestaudio/best",
@@ -102,6 +119,8 @@ def download_youtube_mp3_ytdlp(url: str, output_path: str) -> str:
             }
         ],
     }
+    if YTDLP_PROXY:
+        base_opts["proxy"] = YTDLP_PROXY
 
     client_configs = [
         None,
@@ -117,9 +136,9 @@ def download_youtube_mp3_ytdlp(url: str, output_path: str) -> str:
             opts["extractor_args"] = ext_args
         attempts.append(opts)
 
-        if has_cookies:
+        if cookies_path:
             opts_cookie = dict(opts)
-            opts_cookie["cookiefile"] = COOKIES_FILE
+            opts_cookie["cookiefile"] = cookies_path
             attempts.append(opts_cookie)
 
     last_err = None
