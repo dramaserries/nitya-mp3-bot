@@ -67,15 +67,29 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 # ==========================================
-# DOWNLOAD USING YT-DLP + COOKIES + POT + DENO
+# DOWNLOAD USING YT-DLP + WRITABLE COOKIES + POT + DENO
 # ==========================================
 def download_youtube_mp3(url: str, output_path: str):
-    """yt-dlp use karke YouTube se MP3 nikaalta hai (POT + Deno ke saath)."""
+    """yt-dlp use karke YouTube se MP3 nikaalta hai (cookies + POT + Deno ke saath)."""
 
-    # Cookies file path - Render Secret Files
-    cookie_file = "/etc/secrets/cookies.txt"
-    if not os.path.exists(cookie_file):
-        cookie_file = "cookies.txt"
+    # Cookies ko writable location (/tmp/) mein copy karein
+    source_cookie = "/etc/secrets/cookies.txt"
+    if not os.path.exists(source_cookie):
+        source_cookie = "cookies.txt"
+
+    writable_cookie = "/tmp/active_youtube_cookies.txt"
+
+    if os.path.exists(source_cookie):
+        try:
+            with open(source_cookie, 'rb') as src, open(writable_cookie, 'wb') as dst:
+                dst.write(src.read())
+            print(f"[DEBUG] Cookies copied to writable location: {writable_cookie}")
+        except Exception as e:
+            print(f"[DEBUG] Cookie copy failed: {e}")
+            writable_cookie = source_cookie
+    else:
+        print("[DEBUG] No cookies file found!")
+        writable_cookie = None
 
     # POT provider URL (same container mein chalega)
     pot_provider_url = "http://127.0.0.1:4416"
@@ -97,18 +111,16 @@ def download_youtube_mp3(url: str, output_path: str):
         'user_agent': (
             'Mozilla/5.0 (Windows NT 10.0; Win64; x64) '
             'AppleWebKit/537.36 (KHTML, like Gecko) '
-            'Chrome/120.0.0.0 Safari/537.36'
+            'Chrome/128.0.0.0 Safari/537.36'
         ),
-        # SAHI FORMAT: dictionary, list nahi
+        # Deno JS engine for YouTube challenge solving
         'js_runtimes': {'deno': {}},
     }
 
-    # Cookies add karein (agar file exist karti hai)
-    if os.path.exists(cookie_file):
-        ydl_opts['cookiefile'] = cookie_file
-        print(f"[DEBUG] Using cookies from: {cookie_file}")
-    else:
-        print("[DEBUG] No cookies file found!")
+    # Cookies add karein (writable copy)
+    if writable_cookie and os.path.exists(writable_cookie):
+        ydl_opts['cookiefile'] = writable_cookie
+        print(f"[DEBUG] Using cookies from: {writable_cookie}")
 
     # POT provider + YouTube client rotation
     ydl_opts['extractor_args'] = {
