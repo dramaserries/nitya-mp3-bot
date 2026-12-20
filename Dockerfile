@@ -1,18 +1,25 @@
 FROM python:3.11-slim
 
-# Install system dependencies including ffmpeg
+# Install system dependencies
 RUN apt-get update && apt-get install -y \
     ffmpeg \
+    nodejs \
+    npm \
+    git \
     curl \
-    gnupg \
-    lsb-release \
+    unzip \
     && rm -rf /var/lib/apt/lists/*
 
-# Install Cloudflare WARP
-RUN curl -fsSL https://pkg.cloudflareclient.com/pubkey.gpg | gpg --yes --dearmor --output /usr/share/keyrings/cloudflare-warp-archive-keyring.gpg && \
-    echo "deb [signed-by=/usr/share/keyrings/cloudflare-warp-archive-keyring.gpg] https://pkg.cloudflareclient.com/ $(lsb_release -cs) main" | tee /etc/apt/sources.list.d/cloudflare-client.list && \
-    apt-get update && apt-get install -y cloudflare-warp && \
-    rm -rf /var/lib/apt/lists/*
+# Install Deno (for YouTube JS challenge solving)
+RUN curl -fsSL https://deno.land/install.sh | sh
+ENV DENO_INSTALL="/root/.deno"
+ENV PATH="$DENO_INSTALL/bin:$PATH"
+
+# Clone and setup POT provider
+RUN git clone --single-branch --branch 2.0.2 https://github.com/Brainicism/bgutil-ytdlp-pot-provider.git /pot-provider && \
+    cd /pot-provider/server && \
+    npm install && \
+    npx tsc
 
 # Set working directory
 WORKDIR /app
@@ -24,5 +31,5 @@ RUN pip install --no-cache-dir -r requirements.txt
 # Copy bot code
 COPY . .
 
-# Start WARP and then the bot
-CMD warp-svc & sleep 5 && warp-cli --accept-tos registration new && warp-cli --accept-tos connect && python bot.py
+# Start POT provider server and bot
+CMD node /pot-provider/server/build/main.js & sleep 5 && python bot.py
