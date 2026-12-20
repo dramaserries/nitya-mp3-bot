@@ -3,5 +3,5 @@ flask
 requests
 imageio-ffmpeg
 Pillow
-aytube
 yt-dlp
+bgutil-ytdlp-pot-provider
