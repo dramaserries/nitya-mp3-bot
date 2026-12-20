@@ -67,19 +67,17 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 # ==========================================
-# DOWNLOAD USING YT-DLP + COOKIES + POT PROVIDER
+# DOWNLOAD USING YT-DLP + COOKIES + POT PROVIDER + DENO
 # ==========================================
 def download_youtube_mp3(url: str, output_path: str):
-    """yt-dlp use karke YouTube se MP3 nikaalta hai (cookies + POT ke saath)."""
+    """yt-dlp use karke YouTube se MP3 nikaalta hai (POT + Deno ke saath)."""
     
-    # Cookies file path - Render Secret Files ka sahi path
+    # Cookies file path - Render Secret Files
     cookie_file = "/etc/secrets/cookies.txt"
-    
-    # Agar /etc/secrets mein nahi hai, toh local path try karein
     if not os.path.exists(cookie_file):
         cookie_file = "cookies.txt"
     
-    # POT provider URL (Render par same container mein chalega)
+    # POT provider URL (same container mein chalega)
     pot_provider_url = "http://127.0.0.1:4416"
     
     ydl_opts = {
@@ -97,17 +95,22 @@ def download_youtube_mp3(url: str, output_path: str):
         'socket_timeout': 120,
         'retries': 5,
         'user_agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+        # Deno JS engine for YouTube challenge solving [citation:2]
+        'js_runtimes': ['deno'],
     }
     
-    # Cookies add karein (agar file exist karti hai)
+    # Cookies add karein
     if os.path.exists(cookie_file):
         ydl_opts['cookiefile'] = cookie_file
         print(f"[DEBUG] Using cookies from: {cookie_file}")
     
-    # POT provider add karein (YouTube bot check bypass ke liye)
+    # POT provider add karein (YouTube bot check bypass) [citation:3][citation:7]
     ydl_opts['extractor_args'] = {
         'youtubepot-bgutilhttp': {
             'base_url': pot_provider_url
+        },
+        'youtube': {
+            'player_client': ['android', 'web', 'ios']  # Client rotation
         }
     }
     
@@ -115,7 +118,6 @@ def download_youtube_mp3(url: str, output_path: str):
         info = ydl.extract_info(url, download=True)
         title = info.get('title', 'YouTube MP3')
         
-        # Actual downloaded file dhoondein
         downloaded_file = ydl.prepare_filename(info)
         if downloaded_file.endswith('.webm') or downloaded_file.endswith('.m4a'):
             downloaded_file = downloaded_file.rsplit('.', 1)[0] + '.mp3'
