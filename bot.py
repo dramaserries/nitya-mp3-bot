@@ -72,8 +72,12 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
 def download_youtube_mp3(url: str, output_path: str):
     """yt-dlp use karke YouTube se MP3 nikaalta hai (cookies + POT ke saath)."""
     
-    # Cookies file path
-    cookie_file = "cookies.txt"
+    # Cookies file path - Render Secret Files ka sahi path
+    cookie_file = "/etc/secrets/cookies.txt"
+    
+    # Agar /etc/secrets mein nahi hai, toh local path try karein
+    if not os.path.exists(cookie_file):
+        cookie_file = "cookies.txt"
     
     # POT provider URL (Render par same container mein chalega)
     pot_provider_url = "http://127.0.0.1:4416"
@@ -98,6 +102,7 @@ def download_youtube_mp3(url: str, output_path: str):
     # Cookies add karein (agar file exist karti hai)
     if os.path.exists(cookie_file):
         ydl_opts['cookiefile'] = cookie_file
+        print(f"[DEBUG] Using cookies from: {cookie_file}")
     
     # POT provider add karein (YouTube bot check bypass ke liye)
     ydl_opts['extractor_args'] = {
@@ -116,12 +121,10 @@ def download_youtube_mp3(url: str, output_path: str):
             downloaded_file = downloaded_file.rsplit('.', 1)[0] + '.mp3'
         
         if not os.path.exists(downloaded_file):
-            # Fallback: output_path check karein
             if os.path.exists(output_path):
                 return output_path, title
             raise FileNotFoundError("Downloaded file missing.")
         
-        # Rename to output_path if needed
         if downloaded_file != output_path:
             os.rename(downloaded_file, output_path)
         
@@ -146,7 +149,6 @@ async def link_received(update: Update, context: ContextTypes.DEFAULT_TYPE):
     output_path = f"mp3_{update.message.from_user.id}_{int(time.time())}.mp3"
     
     try:
-        # yt-dlp se download karein
         filename, title = await asyncio.to_thread(download_youtube_mp3, url, output_path)
         
         if not os.path.exists(filename):
