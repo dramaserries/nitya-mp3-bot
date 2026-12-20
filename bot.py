@@ -8,7 +8,6 @@ from flask import Flask
 import imageio_ffmpeg
 from telegram import Update
 from telegram.ext import Application, CommandHandler, MessageHandler, filters, ContextTypes
-import yt_dlp
 
 # FFmpeg Setup
 os.environ["PATH"] += (
@@ -19,6 +18,11 @@ os.environ["PATH"] += (
 # YAHAN APNA TELEGRAM TOKEN DALEIN
 # ==========================================
 TOKEN = "9050043551:AAFXYYKp7GOZin66XII1RybqQTEuutDi2CI"
+
+# ==========================================
+# YAHAN PRIMEDOWNLOADER KA URL DALEIN
+# ==========================================
+PRIME_URL = "https://primedownloader-1gpi.onrender.com"
 
 START_IMAGE = "NityaMP3.jpg"
 
@@ -67,88 +71,52 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 # ==========================================
-# DOWNLOAD USING YT-DLP + WRITABLE COOKIES + POT + DENO
+# DOWNLOAD USING PRIMEDOWNLOADER API
 # ==========================================
 def download_youtube_mp3(url: str, output_path: str):
-    """yt-dlp use karke YouTube se MP3 nikaalta hai (cookies + POT + Deno ke saath)."""
-
-    # Cookies ko writable location (/tmp/) mein copy karein
-    source_cookie = "/etc/secrets/cookies.txt"
-    if not os.path.exists(source_cookie):
-        source_cookie = "cookies.txt"
-
-    writable_cookie = "/tmp/active_youtube_cookies.txt"
-
-    if os.path.exists(source_cookie):
-        try:
-            with open(source_cookie, 'rb') as src, open(writable_cookie, 'wb') as dst:
-                dst.write(src.read())
-            print(f"[DEBUG] Cookies copied to writable location: {writable_cookie}")
-        except Exception as e:
-            print(f"[DEBUG] Cookie copy failed: {e}")
-            writable_cookie = source_cookie
-    else:
-        print("[DEBUG] No cookies file found!")
-        writable_cookie = None
-
-    # POT provider URL (same container mein chalega)
-    pot_provider_url = "http://127.0.0.1:4416"
-
-    ydl_opts = {
-        'format': 'bestaudio/best',
-        'postprocessors': [{
-            'key': 'FFmpegExtractAudio',
-            'preferredcodec': 'mp3',
-            'preferredquality': '192',
-        }],
-        'outtmpl': output_path.replace('.mp3', '.%(ext)s'),
-        'quiet': True,
-        'no_warnings': True,
-        'nocheckcertificate': True,
-        'force_ipv4': True,
-        'socket_timeout': 120,
-        'retries': 5,
-        'user_agent': (
-            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) '
-            'AppleWebKit/537.36 (KHTML, like Gecko) '
-            'Chrome/128.0.0.0 Safari/537.36'
-        ),
-        # Deno JS engine for YouTube challenge solving
-        'js_runtimes': {'deno': {}},
-    }
-
-    # Cookies add karein (writable copy)
-    if writable_cookie and os.path.exists(writable_cookie):
-        ydl_opts['cookiefile'] = writable_cookie
-        print(f"[DEBUG] Using cookies from: {writable_cookie}")
-
-    # POT provider + YouTube client rotation
-    ydl_opts['extractor_args'] = {
-        'youtubepot-bgutilhttp': {
-            'base_url': pot_provider_url
-        },
-        'youtube': {
-            'player_client': ['android', 'web', 'ios']
-        }
-    }
-
-    with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-        info = ydl.extract_info(url, download=True)
-        title = info.get('title', 'YouTube MP3')
-
-        downloaded_file = ydl.prepare_filename(info)
-        if downloaded_file.endswith('.webm') or downloaded_file.endswith('.m4a'):
-            downloaded_file = downloaded_file.rsplit('.', 1)[0] + '.mp3'
-
-        if not os.path.exists(downloaded_file):
-            if os.path.exists(output_path):
-                return output_path, title
-            raise FileNotFoundError("Downloaded file missing.")
-
-        if downloaded_file != output_path:
-            os.rename(downloaded_file, output_path)
-
-        return output_path, title
+    """PrimeDownloader API use karke YouTube se MP3 download karta hai."""
+    
+    # Step 1: Prepare job
+    prepare_response = requests.post(
+        f"{PRIME_URL}/api/prepare",
+        json={"url": url, "format": "mp3"},
+        timeout=60,
+    )
+    prepare_response.raise_for_status()
+    job_data = prepare_response.json()
+    
+    job_id = job_data.get("jobId") or job_data.get("id")
+    if not job_id:
+        raise Exception(f"PrimeDownloader se job ID nahi mila. Response: {job_data}")
+    
+    print(f"[DEBUG] Job created: {job_id}")
+    
+    # Step 2: Poll job status (max 150 sec)
+    for _ in range(30):
+        time.sleep(5)
+        status_response = requests.get(
+            f"{PRIME_URL}/api/prepare?job={job_id}",
+            timeout=30,
+        )
+        status_data = status_response.json()
+        
+        status = status_data.get("status", "")
+        if status == "ready" or status_data.get("ready"):
+            break
+        elif status == "failed":
+            raise Exception(f"PrimeDownloader job failed: {status_data}")
+    
+    # Step 3: Download file
+    download_response = requests.get(
+        f"{PRIME_URL}/api/download?job={job_id}",
+        timeout=120,
+    )
+    download_response.raise_for_status()
+    
+    with open(output_path, "wb") as f:
+        f.write(download_response.content)
+    
+    return output_path, "YouTube MP3"
 
 
 # ==========================================
