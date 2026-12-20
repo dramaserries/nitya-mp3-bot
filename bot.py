@@ -51,7 +51,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "━━━━━━━━━━━━━━━━━━━━\n\n"
         "🔗 <i>Just paste the link and hit send!</i>"
     )
-    
+
     if os.path.exists(START_IMAGE):
         with open(START_IMAGE, "rb") as photo:
             await update.message.reply_photo(
@@ -67,19 +67,19 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 # ==========================================
-# DOWNLOAD USING YT-DLP + COOKIES + POT PROVIDER + DENO
+# DOWNLOAD USING YT-DLP + COOKIES + POT + DENO
 # ==========================================
 def download_youtube_mp3(url: str, output_path: str):
     """yt-dlp use karke YouTube se MP3 nikaalta hai (POT + Deno ke saath)."""
-    
+
     # Cookies file path - Render Secret Files
     cookie_file = "/etc/secrets/cookies.txt"
     if not os.path.exists(cookie_file):
         cookie_file = "cookies.txt"
-    
+
     # POT provider URL (same container mein chalega)
     pot_provider_url = "http://127.0.0.1:4416"
-    
+
     ydl_opts = {
         'format': 'bestaudio/best',
         'postprocessors': [{
@@ -94,42 +94,48 @@ def download_youtube_mp3(url: str, output_path: str):
         'force_ipv4': True,
         'socket_timeout': 120,
         'retries': 5,
-        'user_agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-        # Deno JS engine for YouTube challenge solving [citation:2]
-        'js_runtimes': ['deno'],
+        'user_agent': (
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) '
+            'AppleWebKit/537.36 (KHTML, like Gecko) '
+            'Chrome/120.0.0.0 Safari/537.36'
+        ),
+        # SAHI FORMAT: dictionary, list nahi
+        'js_runtimes': {'deno': {}},
     }
-    
-    # Cookies add karein
+
+    # Cookies add karein (agar file exist karti hai)
     if os.path.exists(cookie_file):
         ydl_opts['cookiefile'] = cookie_file
         print(f"[DEBUG] Using cookies from: {cookie_file}")
-    
-    # POT provider add karein (YouTube bot check bypass) [citation:3][citation:7]
+    else:
+        print("[DEBUG] No cookies file found!")
+
+    # POT provider + YouTube client rotation
     ydl_opts['extractor_args'] = {
         'youtubepot-bgutilhttp': {
             'base_url': pot_provider_url
         },
         'youtube': {
-            'player_client': ['android', 'web', 'ios']  # Client rotation
+            'player_client': ['android', 'web', 'ios']
         }
     }
-    
+
     with yt_dlp.YoutubeDL(ydl_opts) as ydl:
         info = ydl.extract_info(url, download=True)
         title = info.get('title', 'YouTube MP3')
-        
+
         downloaded_file = ydl.prepare_filename(info)
         if downloaded_file.endswith('.webm') or downloaded_file.endswith('.m4a'):
             downloaded_file = downloaded_file.rsplit('.', 1)[0] + '.mp3'
-        
+
         if not os.path.exists(downloaded_file):
             if os.path.exists(output_path):
                 return output_path, title
             raise FileNotFoundError("Downloaded file missing.")
-        
+
         if downloaded_file != output_path:
             os.rename(downloaded_file, output_path)
-        
+
         return output_path, title
 
 
@@ -138,34 +144,38 @@ def download_youtube_mp3(url: str, output_path: str):
 # ==========================================
 async def link_received(update: Update, context: ContextTypes.DEFAULT_TYPE):
     url = (update.message.text or "").strip()
-    
+
     if "youtube.com" not in url and "youtu.be" not in url:
         await update.message.reply_text("⚠️ Please send a valid YouTube link.")
         return
-    
+
     msg = await update.message.reply_text(
         "⏳ <b>Downloading MP3...</b>\nPlease wait, this may take a moment.",
         parse_mode='HTML'
     )
-    
+
     output_path = f"mp3_{update.message.from_user.id}_{int(time.time())}.mp3"
-    
+
     try:
-        filename, title = await asyncio.to_thread(download_youtube_mp3, url, output_path)
-        
+        filename, title = await asyncio.to_thread(
+            download_youtube_mp3, url, output_path
+        )
+
         if not os.path.exists(filename):
             raise FileNotFoundError("Downloaded file missing.")
-        
+
         file_size_mb = os.path.getsize(filename) / (1024 * 1024)
-        
+
         # Agar 50MB se badi hai, toh 64kbps par compress karein
         if file_size_mb > 50:
             await msg.edit_text(
                 f"⚠️ File is {file_size_mb:.1f}MB. Compressing to 64kbps...",
                 parse_mode='HTML'
             )
-            
-            compressed_path = f"compressed_{update.message.from_user.id}_{int(time.time())}.mp3"
+
+            compressed_path = (
+                f"compressed_{update.message.from_user.id}_{int(time.time())}.mp3"
+            )
             ffmpeg_cmd = [
                 "ffmpeg", "-y", "-i", filename,
                 "-b:a", "64k",
@@ -173,14 +183,16 @@ async def link_received(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 "-threads", "0",
                 compressed_path
             ]
-            
-            result = subprocess.run(ffmpeg_cmd, capture_output=True, timeout=300)
-            
+
+            result = subprocess.run(
+                ffmpeg_cmd, capture_output=True, timeout=300
+            )
+
             if result.returncode == 0 and os.path.exists(compressed_path):
                 os.remove(filename)
                 filename = compressed_path
                 file_size_mb = os.path.getsize(filename) / (1024 * 1024)
-                
+
                 if file_size_mb > 50:
                     await msg.edit_text(
                         f"❌ Even after compression, file is {file_size_mb:.1f}MB. "
@@ -196,12 +208,12 @@ async def link_received(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 )
                 os.remove(filename)
                 return
-        
+
         await msg.edit_text(
             "✅ <b>Download Complete!</b>\n📤 Uploading to Telegram...",
             parse_mode='HTML'
         )
-        
+
         with open(filename, "rb") as audio:
             await update.message.reply_audio(
                 audio=audio,
@@ -213,13 +225,13 @@ async def link_received(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 write_timeout=120,
                 connect_timeout=60,
             )
-        
+
         os.remove(filename)
         try:
             await msg.delete()
         except Exception:
             pass
-            
+
     except Exception as e:
         if os.path.exists(output_path):
             os.remove(output_path)
